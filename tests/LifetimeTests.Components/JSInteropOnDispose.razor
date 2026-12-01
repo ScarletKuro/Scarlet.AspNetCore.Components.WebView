@@ -1,0 +1,66 @@
+@* A root component whose asynchronous disposal calls into JavaScript, e.g. to release a JS module it imported.
+   The host disposes components while WebView2 still exists, so the call must be answered: if the host stops passing
+   messages before the components are disposed, the call never completes, and neither does closing the window. *@
+@using System.Threading
+@using Microsoft.JSInterop
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<h1>JS interop on dispose</h1>
+
+@code {
+    private const string Expected = "answered";
+
+    private static int s_rendered;
+    private static int s_disposeStarted;
+    private static string? s_outcome;
+
+    public static bool Rendered => Volatile.Read(ref s_rendered) != 0;
+
+    /// <summary>Whether <see cref="DisposeAsync"/> has started (it may still be waiting for JavaScript).</summary>
+    public static bool DisposeStarted => Volatile.Read(ref s_disposeStarted) != 0;
+
+    /// <summary>What the JS call made during disposal returned or threw; <see langword="null"/> while it is pending.</summary>
+    public static string? Outcome => Volatile.Read(ref s_outcome);
+
+    public static void Reset()
+    {
+        Volatile.Write(ref s_rendered, 0);
+        Volatile.Write(ref s_disposeStarted, 0);
+        Volatile.Write(ref s_outcome, null);
+    }
+
+    /// <summary>Throws unless the JS call made during disposal returned the expected value.</summary>
+    public static void RequireAnswered()
+    {
+        var outcome = Outcome;
+        if (outcome is null)
+        {
+            throw new InvalidOperationException(DisposeStarted
+                ? "The JS call made during component disposal was never answered."
+                : "The component was not disposed.");
+        }
+
+        if (outcome != Expected)
+        {
+            throw new InvalidOperationException($"The JS call made during component disposal did not succeed: {outcome}");
+        }
+    }
+
+    protected override void OnAfterRender(bool firstRender) => Volatile.Write(ref s_rendered, 1);
+
+    public async ValueTask DisposeAsync()
+    {
+        Volatile.Write(ref s_disposeStarted, 1);
+        try
+        {
+            // The global String function echoes its argument: a round trip to the page and back.
+            var result = await JS.InvokeAsync<string>("String", Expected);
+            Volatile.Write(ref s_outcome, result);
+        }
+        catch (Exception exception)
+        {
+            Volatile.Write(ref s_outcome, $"{exception.GetType().Name}: {exception.Message}");
+        }
+    }
+}

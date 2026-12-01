@@ -64,6 +64,22 @@ internal sealed class Scenarios(LifetimeTestRunner runner, IServiceProvider serv
 		}
 
 		yield return ("Rapid open/close x10, exception thrown", () => RapidOpenClose(count: 10));
+		yield return ("Close form, JS interop during component disposal is answered", CloseFormWithJSInteropOnDispose);
+	}
+
+	// Component disposal runs while the WebView2 control still exists, so a JS call from DisposeAsync must complete.
+	private async Task CloseFormWithJSInteropOnDispose()
+	{
+		JSInteropOnDispose.Reset();
+		var view = new BlazorWebView { Dock = DockStyle.Fill, HostPage = @"wwwroot\index.html", Services = services };
+		view.RootComponents.Add<JSInteropOnDispose>("#app");
+		var form = new Form { Text = "WindowsForms.LifetimeTests", ClientSize = new Size(640, 360) };
+		form.Controls.Add(view);
+		form.Show();
+		await LifetimeTestRunner.WaitUntil(() => JSInteropOnDispose.Rendered, TimeSpan.FromSeconds(30), "the root component to render");
+		form.Close();
+		await LifetimeTestRunner.WaitUntil(() => JSInteropOnDispose.Outcome is not null, TimeSpan.FromSeconds(15), "component disposal to finish");
+		JSInteropOnDispose.RequireAnswered();
 	}
 
 	// The supported path: a form shown with Show() is disposed on close, and disposes the BlazorWebView with it.

@@ -56,6 +56,24 @@ internal sealed class Scenarios(LifetimeTestRunner runner, IServiceProvider serv
 
 		yield return ("Rapid open/close x10 with DisposeAsync, exception thrown", () => RapidOpenClose(count: 10, dispose: true));
 		yield return ("Rapid open/close x10 without DisposeAsync, exception thrown", () => RapidOpenClose(count: 10, dispose: false));
+		yield return ("Close window after DisposeAsync, JS interop during component disposal is answered", CloseWindowWithJSInteropOnDispose);
+	}
+
+	// Component disposal runs while the WebView2 control still exists, so a JS call from DisposeAsync must complete,
+	// and with it DisposeAsync and the window's close.
+	private async Task CloseWindowWithJSInteropOnDispose()
+	{
+		JSInteropOnDispose.Reset();
+		var view = new BlazorWebView { HostPage = @"wwwroot\index.html", Services = services };
+		view.RootComponents.Add(new RootComponent { Selector = "#app", ComponentType = typeof(JSInteropOnDispose) });
+		var window = new Window { Title = "Wpf.LifetimeTests", Width = 640, Height = 360, Content = view };
+		window.Show();
+		await LifetimeTestRunner.WaitUntil(() => JSInteropOnDispose.Rendered, TimeSpan.FromSeconds(30), "the root component to render");
+
+		var dispose = view.DisposeAsync().AsTask();
+		await LifetimeTestRunner.WaitUntil(() => dispose.IsCompleted, TimeSpan.FromSeconds(15), "DisposeAsync to finish");
+		window.Close();
+		JSInteropOnDispose.RequireAnswered();
 	}
 
 	private async Task CloseWindow(bool throwException, bool dispose)

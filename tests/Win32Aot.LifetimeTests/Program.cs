@@ -80,6 +80,7 @@ internal static class Program
 			("Parent destroyed, view never disposed, exception thrown", (sp, ms) => NeverDisposed(sp, ms, throwException: true)),
 			("Parent destroyed, view never disposed, no exception", (sp, ms) => NeverDisposed(sp, ms, throwException: false)),
 			("Rapid open/close x10, exception thrown", (sp, ms) => RapidOpenClose(sp, ms, count: 10)),
+			("Close window (WM_CLOSE), JS interop during component disposal is answered", (sp, _) => CloseWindowWithJSInteropOnDispose(sp)),
 			("InvokeAsync to a UI thread that exits before running it", (sp, _) => InvokeOnDroppedThread(sp, closeQueue: false)),
 			("InvokeAsync to a UI thread that closes its queue before running it", (sp, _) => InvokeOnDroppedThread(sp, closeQueue: true)),
 		};
@@ -147,6 +148,25 @@ internal static class Program
 		window.Close();
 		Pump.Until(() => window.IsDisposed, TimeSpan.FromSeconds(15), "window to close");
 		WaitForBackgroundWork(finished: 1, delay);
+	}
+
+	// BlazorWebViewWindow disposes the view, and with it the components, while WebView2 still exists, so a JS call
+	// from a component's DisposeAsync must complete, and the window must then close.
+	private static void CloseWindowWithJSInteropOnDispose(IServiceProvider services)
+	{
+		JSInteropOnDispose.Reset();
+		var window = new BlazorWebViewWindow("Win32Aot.LifetimeTests");
+		window.BlazorWebView.HostPage = @"wwwroot\index.html";
+		window.BlazorWebView.Services = services;
+		window.BlazorWebView.RootComponents.Add<JSInteropOnDispose>("#app");
+		window.ResizeClient(640, 360);
+		window.Show();
+		Pump.Until(() => JSInteropOnDispose.Rendered, TimeSpan.FromSeconds(30), "the root component to render");
+
+		window.Close();
+		Pump.Until(() => window.IsDisposed || JSInteropOnDispose.Outcome is not null, TimeSpan.FromSeconds(15), "component disposal to finish");
+		JSInteropOnDispose.RequireAnswered();
+		Pump.Until(() => window.IsDisposed, TimeSpan.FromSeconds(15), "window to close");
 	}
 
 	// The window is destroyed without WM_CLOSE (e.g. a parent window or the app tears it down); disposal of the view
