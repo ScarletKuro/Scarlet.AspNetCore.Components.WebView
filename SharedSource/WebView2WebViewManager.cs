@@ -351,8 +351,11 @@ namespace Microsoft.AspNetCore.Components.WebView.WebView2
 		/// <inheritdoc />
 		protected override async ValueTask DisposeAsyncCore()
 		{
-			_isDisposed = true;
+			// Dispose the Razor components first, while messages still reach the page: their disposal logic may call
+			// JS interop, which needs the page's reply, and would otherwise never complete. Stop sending only after
+			// that (dotnet/maui#34855).
 			await base.DisposeAsyncCore();
+			_isDisposed = true;
 		}
 
 private static string? GetWebView2UserDataFolder()

@@ -314,6 +314,7 @@ namespace Microsoft.AspNetCore.Components.WebView.Win32Aot
 				(args) => UrlLoading?.Invoke(this, args),
 				(args) => BlazorWebViewInitializing?.Invoke(this, args),
 				OnWebViewInitialized,
+				TryDisconnectIpcAsync,
 				logger);
 			_webviewManager = webviewManager;
 
@@ -444,6 +445,8 @@ namespace Microsoft.AspNetCore.Components.WebView.Win32Aot
 		/// </remarks>
 		protected virtual async Task DisconnectIpcAsync()
 		{
+			// Runs during disposal, after the Razor components are disposed: disconnecting before them would leave
+			// JS interop calls from their disposal logic unanswered.
 			// Fixes: https://github.com/dotnet/maui/issues/34855
 			if (WebView is { } webView)
 			{
@@ -454,6 +457,19 @@ namespace Microsoft.AspNetCore.Components.WebView.Win32Aot
 					  receiveMessage: callback => {}
 					};
 					""");
+			}
+		}
+
+		private async Task TryDisconnectIpcAsync()
+		{
+			try
+			{
+				await DisconnectIpcAsync();
+			}
+			catch (Exception ex)
+			{
+				// Best effort: WebView2 may already be gone (e.g. the browser process crashed).
+				_logger.LogDebug(ex, "Failed to disconnect the WebView2 IPC bridge.");
 			}
 		}
 
@@ -487,19 +503,10 @@ namespace Microsoft.AspNetCore.Components.WebView.Win32Aot
 				var webviewManager = _webviewManager;
 				if (webviewManager is not null)
 				{
-					try
-					{
-						await DisconnectIpcAsync();
-					}
-					catch (Exception ex)
-					{
-						// Best effort: WebView2 may already be gone (e.g. the browser process crashed).
-						_logger.LogDebug(ex, "Failed to disconnect the WebView2 IPC bridge.");
-					}
-
 					// Await disposal of this view's contents so that user-written disposal logic and
-					// Razor component disposal logic will complete first. Then release WebView2, since
-					// once it's gone Razor component code can no longer work.
+					// Razor component disposal logic will complete first, while the page can still answer
+					// JS interop. The manager then disconnects the IPC bridge (DisconnectIpcAsync) and
+					// releases WebView2, since once it's gone Razor component code can no longer work.
 					await _dispatcher.InvokeAsync(async () => await webviewManager.DisposeAsync());
 					_webviewManager = null;
 				}
