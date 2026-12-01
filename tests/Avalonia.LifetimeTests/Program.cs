@@ -133,6 +133,7 @@ internal sealed class Scenarios(LifetimeTestRunner runner, IServiceProvider serv
 
 		yield return ("Rapid open/close x10, exception thrown", () => RapidOpenClose(count: 10));
 		yield return ("Close waits for asynchronous component disposal", CloseAwaitsDisposal);
+		yield return ("Close window, JS interop during component disposal is answered", CloseWithJSInteropOnDispose);
 		yield return ("Resize follows Avalonia layout", () => Resize(constrained: false));
 		yield return ("Resize follows Avalonia layout, window smaller than its preferred size", () => Resize(constrained: true));
 		yield return ("Dispatching through Avalonia's dispatcher", DispatchThroughAvalonia);
@@ -237,6 +238,20 @@ internal sealed class Scenarios(LifetimeTestRunner runner, IServiceProvider serv
 		window.Close();
 		await window.ClosedTask.WaitAsync(TimeSpan.FromSeconds(15));
 		Require(disposedWhenClosed, "The window closed before the root component's asynchronous disposal completed.");
+	}
+
+	// The window closes only after the components are disposed, while WebView2 still exists, so a JS call from a
+	// component's DisposeAsync must complete, and the window must then close.
+	private async Task CloseWithJSInteropOnDispose()
+	{
+		JSInteropOnDispose.Reset();
+		var window = CreateWindow(view => view.RootComponents.Add<JSInteropOnDispose>("#app"));
+		window.Show();
+		await LifetimeTestRunner.WaitUntil(() => JSInteropOnDispose.Rendered, TimeSpan.FromSeconds(30), "the root component to render");
+		window.Close();
+		await LifetimeTestRunner.WaitUntil(() => JSInteropOnDispose.Outcome is not null, TimeSpan.FromSeconds(15), "component disposal to finish");
+		JSInteropOnDispose.RequireAnswered();
+		await window.ClosedTask.WaitAsync(TimeSpan.FromSeconds(15));
 	}
 
 	private async Task Resize(bool constrained)

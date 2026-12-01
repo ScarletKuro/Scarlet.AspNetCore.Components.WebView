@@ -71,6 +71,7 @@ namespace Microsoft.AspNetCore.Components.WebView.Win32Aot
 		private readonly Action<BlazorWebViewInitializedEventArgs> _blazorWebViewInitialized;
 		private readonly BlazorWebViewDeveloperTools _developerTools;
 		private readonly IServiceProvider _services;
+		private readonly Func<Task> _disconnectIpc;
 		private volatile bool _isDisposed;
 		private volatile bool _isWebViewClosed;
 
@@ -93,6 +94,10 @@ namespace Microsoft.AspNetCore.Components.WebView.Win32Aot
 		/// <param name="urlLoading">Callback invoked when a url is about to load.</param>
 		/// <param name="blazorWebViewInitializing">Callback invoked before the webview is initialized.</param>
 		/// <param name="blazorWebViewInitialized">Callback invoked after the webview is initialized.</param>
+		/// <param name="disconnectIpc">
+		/// Disconnects the page from the host during disposal, after the Razor components are disposed and before
+		/// WebView2 is released. Must not throw.
+		/// </param>
 		/// <param name="logger">Logger to send log messages to.</param>
 		internal Win32AotWebViewManager(
 			nint parentWindow,
@@ -105,6 +110,7 @@ namespace Microsoft.AspNetCore.Components.WebView.Win32Aot
 			Action<UrlLoadingEventArgs> urlLoading,
 			Action<BlazorWebViewInitializingEventArgs> blazorWebViewInitializing,
 			Action<BlazorWebViewInitializedEventArgs> blazorWebViewInitialized,
+			Func<Task> disconnectIpc,
 			ILogger logger)
 			: base(services, dispatcher, AppOriginUri, fileProvider, jsComponents, hostPagePathWithinFileProvider)
 		{
@@ -125,6 +131,7 @@ namespace Microsoft.AspNetCore.Components.WebView.Win32Aot
 			_urlLoading = urlLoading;
 			_blazorWebViewInitializing = blazorWebViewInitializing;
 			_blazorWebViewInitialized = blazorWebViewInitialized;
+			_disconnectIpc = disconnectIpc;
 			_developerTools = services.GetRequiredService<BlazorWebViewDeveloperTools>();
 			_services = services;
 			_contentRootRelativeToAppRoot = contentRootRelativeToAppRoot;
@@ -470,8 +477,12 @@ namespace Microsoft.AspNetCore.Components.WebView.Win32Aot
 		/// <inheritdoc />
 		protected override async ValueTask DisposeAsyncCore()
 		{
-			_isDisposed = true;
+			// Dispose the Razor components first, while messages still flow both ways: their disposal logic may call
+			// JS interop, which needs the page's reply, and would otherwise never complete. Only then stop messages
+			// and disconnect the page (dotnet/maui#34855), and release WebView2.
 			await base.DisposeAsyncCore();
+			_isDisposed = true;
+			await _disconnectIpc();
 			ReleaseNativeResources();
 		}
 
